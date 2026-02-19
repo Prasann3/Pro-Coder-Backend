@@ -103,16 +103,64 @@ This separation allows asynchronous execution and horizontal scalability.
 
 ## 🔄 Submission Processing Pipeline
 
-The most critical component of ProCoder is its submission service.
+The most critical component of ProCoder is its submission service, designed to handle burst traffic during contests while keeping the API responsive.
 
-### Design Goals
+### 🧭 High-Level Flow
+
+```mermaid
+flowchart LR
+    U[User] -->|Submit Code| API[Express API]
+    API -->|Create Submission| DB[(MongoDB)]
+    API -->|Enqueue Job| Q[(Redis / BullMQ)]
+    Q --> SW[Submit Worker]
+    SW -->|Send Code + Testcases| J[Judge0]
+    SW -->|Create Poll Job| Q2[(Poll Queue)]
+    Q2 --> PW[Poll Worker]
+    PW -->|Check Status| J
+    J -->|Result Ready| PW
+    PW -->|Update Result| DB
+    DB -->|Fetch Status| API
+    API --> U
+```
+
+### 🔁 Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant API as Express API
+    participant Redis as Redis/BullMQ
+    participant SW as Submit Worker
+    participant J as Judge0
+    participant PW as Poll Worker
+    participant DB as MongoDB
+
+    User->>API: POST /submissions
+    API->>DB: Save submission (pending)
+    API->>Redis: enqueue submit_job
+    Redis->>SW: deliver job
+    SW->>J: submit code + testcases
+    J-->>SW: submission_token
+    SW->>Redis: enqueue poll_job(token)
+    loop until judged
+        Redis->>PW: deliver poll_job
+        PW->>J: GET status(token)
+    end
+    J-->>PW: final result
+    PW->>DB: update submission (accepted/failed)
+    User->>API: GET /submissions/:id
+    API->>DB: fetch result
+    API-->>User: response
+```
+
+### 🎯 Design Goals
 
 * Prevent API blocking
 * Handle burst traffic during contests
 * Support thousands of concurrent submissions
 * Ensure reliable result delivery
 
-### Key Techniques
+### 🧩 Key Techniques
 
 * Queue-based job processing
 * Distributed workers
